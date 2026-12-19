@@ -1,6 +1,15 @@
 import { FormEvent, useState } from 'react';
+import { doc, getDocFromServer, serverTimestamp, Timestamp, updateDoc } from 'firebase/firestore';
 import { ArrowLeft, KeyRound, ShieldCheck, WifiOff } from 'lucide-react';
-import { buildApiUrl, loadLocalCodes, saveLocalCodes, sha256Hex } from '../lib/storage';
+import {
+  ACTIVATION_CODES_COLLECTION,
+  CODE_PATTERN,
+  computeExpiryIso,
+  db,
+  DEVICE_ID_PATTERN,
+  formatCodeDurationLabel,
+} from '../lib/firebase';
+import { sha256Hex } from '../lib/storage';
 import type { LocalLicense } from '../lib/types';
 import { AppLogo } from './AppLogo';
 
@@ -8,6 +17,61 @@ interface ActivationScreenProps {
   deviceId: string;
   onActivated: (license: LocalLicense) => void;
   onOpenAdmin: () => void;
+}
+
+const HIDE_ADMIN_UI =
+  typeof import.meta !== 'undefined' &&
+  typeof import.meta.env !== 'undefined' &&
+  import.meta.env.VITE_HIDE_ADMIN_UI === 'true';
+
+const OFFLINE_ERROR_MESSAGE = 'يلزم الاتصال بالإنترنت للتفعيل لأول مرة';
+
+interface FirestoreActivationDoc {
+  code: string;
+  label: string;
+  durationHours: number | null;
+  durationLabel?: string;
+  activatedAt?: Timestamp | null;
+  boundDeviceId?: string | null;
+  revoked?: boolean;
+}
+
+function isNetworkError(err: unknown): boolean {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+  const code =
+    err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code) : '';
+  const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+  return (
+    code === 'unavailable' ||
+    code === 'deadline-exceeded' ||
+    msg.includes('offline') ||
+    msg.includes('network') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('unavailable')
+  );
+}
+
+function buildLocalLicense(
+  code: string,
+  label: string,
+  durationHours: number | null,
+  durationLabel: string,
+  deviceId: string,
+  activatedAtMillis: number
+): LocalLicense {
+  const activatedAt = new Date(activatedAtMillis).toISOString();
+  const expiresAt = computeExpiryIso(activatedAtMillis, durationHours);
+  const signature = sha256Hex(`${code}|${deviceId}|${activatedAt}|${expiresAt ?? 'lifetime'}|zamurrada`);
+  return {
+    code,
+    label,
+    deviceId,
+    activatedAt,
+    expiresAt,
+    durationLabel,
+    signature,
+    verifiedOffline: true,
+  };
 }
 
 export function ActivationScreen({
@@ -19,44 +83,6 @@ export function ActivationScreen({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  function tryActivateOffline(cleaned: string): { ok: true; license: LocalLicense } | { ok: false; error?: string } {
-    const codes = loadLocalCodes();
-    const record = codes.find((c) => c.code.toUpperCase() === cleaned);
-    if (!record) return { ok: false };
-    if (record.revoked) return { ok: false, error: 'تم إلغاء هذا الكود من قِبل المدير.' };
-    if (record.expiresAt && new Date(record.expiresAt).getTime() <= Date.now()) {
-      return { ok: false, error: 'انتهت مدة صلاحية هذا الكود.' };
-    }
-    if (record.boundDeviceId && record.boundDeviceId !== deviceId) {
-      return { ok: false, error: 'هذا الكود مفعّل بالفعل على جهاز آخر.' };
-    }
-    if (!record.activatedAt) {
-      record.activatedAt = new Date().toISOString();
-      record.boundDeviceId = deviceId;
-      record.expiresAt =
-        record.durationHours !== null
-          ? new Date(Date.now() + record.durationHours * 3600 * 1000).toISOString()
-          : null;
-      saveLocalCodes(codes);
-    }
-    const signature = sha256Hex(
-      `${record.code}|${record.boundDeviceId ?? deviceId}|${record.activatedAt}|${record.expiresAt ?? 'LIFETIME'}`
-    );
-    return {
-      ok: true,
-      license: {
-        code: record.code,
-        label: record.label,
-        deviceId: record.boundDeviceId ?? deviceId,
-        activatedAt: record.activatedAt,
-        expiresAt: record.expiresAt,
-        durationLabel: record.durationLabel,
-        signature,
-        verifiedOffline: true,
-      },
-    };
-  }
-
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     const cleaned = code.trim().toUpperCase();
@@ -65,40 +91,103 @@ export function ActivationScreen({
       return;
     }
 
+    if (!CODE_PATTERN.test(cleaned)) {
+      setError('صيغة كود التفعيل غير صحيحة. يجب أن تكون بصيغة ZM-XXXX-XXXX.');
+      return;
+    }
+
+    if (!DEVICE_ID_PATTERN.test(deviceId)) {
+      setError('تعذر قراءة معرّف الجهاز الحالي. أعد تشغيل التطبيق وحاول مرة أخرى.');
+      return;
+    }
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setError(OFFLINE_ERROR_MESSAGE);
+      return;
+    }
+
     setLoading(true);
     setError(null);
+
     try {
-      const res = await fetch(buildApiUrl('/api/activation/verify'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code: cleaned, deviceId }),
+      const codeRef = doc(db, ACTIVATION_CODES_COLLECTION, cleaned);
+      const snap = await getDocFromServer(codeRef);
+
+      if (!snap.exists()) {
+        setError('كود التفعيل غير موجود. اطلب كوداً صحيحاً من المدير.');
+        return;
+      }
+
+      const data = snap.data() as FirestoreActivationDoc;
+      if (data.revoked === true) {
+        setError('تم إلغاء هذا الكود من قِبل المدير.');
+        return;
+      }
+
+      const durationHours = typeof data.durationHours === 'number' ? data.durationHours : null;
+      const durationLabel =
+        typeof data.durationLabel === 'string' && data.durationLabel.trim()
+          ? data.durationLabel
+          : formatCodeDurationLabel(durationHours);
+      const label = typeof data.label === 'string' && data.label.trim() ? data.label : 'ترخيص زمردة';
+
+      // Already bound to a device
+      if (data.boundDeviceId) {
+        if (data.boundDeviceId !== deviceId) {
+          setError('هذا الكود مفعّل بالفعل على جهاز آخر.');
+          return;
+        }
+        const existingMillis =
+          data.activatedAt && typeof data.activatedAt.toMillis === 'function'
+            ? data.activatedAt.toMillis()
+            : Date.now();
+        const existingExpiry = computeExpiryIso(existingMillis, durationHours);
+        if (existingExpiry && new Date(existingExpiry).getTime() <= Date.now()) {
+          setError('انتهت صلاحية هذا الكود. اطلب كوداً جديداً من المدير.');
+          return;
+        }
+        onActivated(
+          buildLocalLicense(cleaned, label, durationHours, durationLabel, deviceId, existingMillis)
+        );
+        return;
+      }
+
+      // First-time atomic activation claim bound to this deviceId
+      await updateDoc(codeRef, {
+        boundDeviceId: deviceId,
+        activatedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
       });
-      const text = await res.text();
-      let data: { error?: string; license?: LocalLicense } | null = null;
+
+      let activatedMillis = Date.now();
       try {
-        data = text ? (JSON.parse(text) as { error?: string; license?: LocalLicense }) : null;
+        const refreshed = await getDocFromServer(codeRef);
+        const refreshedData = refreshed.data() as FirestoreActivationDoc | undefined;
+        if (refreshedData?.activatedAt && typeof refreshedData.activatedAt.toMillis === 'function') {
+          activatedMillis = refreshedData.activatedAt.toMillis();
+        }
       } catch {
-        data = null;
+        // Claim already committed on Firestore; fall back to local clock for offline copy
       }
-      if (res.ok && data?.license) {
-        onActivated(data.license);
-        return;
-      }
-      if (data?.error) {
-        setError(data.error);
-        return;
-      }
-      throw new Error('offline-fallback');
-    } catch {
-      const localResult = tryActivateOffline(cleaned);
-      if (localResult.ok) {
-        onActivated(localResult.license);
-        return;
-      }
-      setError(
-        localResult.error ||
-          'يتطلب التفعيل عبر الخادم اتصالاً بالإنترنت، أو يمكنك إصدار كود محلي من لوحة المدير.'
+
+      onActivated(
+        buildLocalLicense(cleaned, label, durationHours, durationLabel, deviceId, activatedMillis)
       );
+    } catch (err) {
+      console.error('Activation error:', err);
+      if (isNetworkError(err)) {
+        setError(OFFLINE_ERROR_MESSAGE);
+      } else {
+        const errCode =
+          err && typeof err === 'object' && 'code' in err
+            ? String((err as { code?: unknown }).code)
+            : '';
+        if (errCode === 'permission-denied') {
+          setError('تعذر تفعيل هذا الكود. قد يكون مستخدماً بالفعل أو ملغى من قِبل المدير.');
+        } else {
+          setError('حدث خطأ أثناء التحقق من الكود. تأكد من الاتصال بالإنترنت وحاول مجدداً.');
+        }
+      }
     } finally {
       setLoading(false);
     }
@@ -113,13 +202,15 @@ export function ActivationScreen({
             زمردة
           </span>
         </div>
-        <button
-          type="button"
-          onClick={onOpenAdmin}
-          className="text-sm font-medium text-emerald-800 hover:text-emerald-950 underline underline-offset-4 whitespace-nowrap shrink-0 min-h-[40px] px-2"
-        >
-          لوحة المدير
-        </button>
+        {!HIDE_ADMIN_UI && (
+          <button
+            type="button"
+            onClick={onOpenAdmin}
+            className="text-sm font-medium text-emerald-800 hover:text-emerald-950 underline underline-offset-4 whitespace-nowrap shrink-0 min-h-[40px] px-2"
+          >
+            لوحة المدير
+          </button>
+        )}
       </header>
 
       <main className="flex-1 w-full max-w-5xl mx-auto px-6 py-10 grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
@@ -148,7 +239,7 @@ export function ActivationScreen({
             </div>
             <div className="flex items-start gap-3 text-sm text-[#354E47]">
               <ShieldCheck className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
-              <span>يُحفظ الترخيص محلياً على هذا الجهاز برقم تعريف خاص.</span>
+              <span>يُربط الكود بمعرّف جهازك مرة واحدة ويُحفظ محلياً دون الحاجة لإعادة الاتصال.</span>
             </div>
           </div>
         </section>
@@ -171,7 +262,10 @@ export function ActivationScreen({
                 id="activation-code"
                 type="text"
                 value={code}
-                onChange={(e) => setCode(e.target.value.toUpperCase())}
+                onChange={(e) => {
+                  setCode(e.target.value.toUpperCase());
+                  if (error) setError(null);
+                }}
                 placeholder="ZM-ABCD-1234"
                 autoComplete="off"
                 className="w-full h-12 px-4 rounded-xl border border-[#CBD8D3] bg-[#F9FCFB] text-[#0F2922] font-mono text-lg text-center tracking-widest dir-ltr focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:border-emerald-600"
@@ -201,13 +295,15 @@ export function ActivationScreen({
             <span>
               معرّف الجهاز: <span className="dir-ltr font-mono text-[#0F2922]">{deviceId}</span>
             </span>
-            <button
-              type="button"
-              onClick={onOpenAdmin}
-              className="font-medium text-emerald-700 hover:text-emerald-900 underline underline-offset-4"
-            >
-              دخول المدير لإصدار كود
-            </button>
+            {!HIDE_ADMIN_UI && (
+              <button
+                type="button"
+                onClick={onOpenAdmin}
+                className="font-medium text-emerald-700 hover:text-emerald-900 underline underline-offset-4"
+              >
+                دخول المدير لإصدار كود
+              </button>
+            )}
           </div>
         </section>
       </main>
