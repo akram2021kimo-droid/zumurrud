@@ -3,7 +3,7 @@ name: Build Zamurrada APK
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [ main ]
 
 jobs:
   build-android-apk:
@@ -23,27 +23,26 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
       - name: Install dependencies & build web bundle
         run: |
-          npm install
+          npm install --legacy-peer-deps
           npm run build
 
-      - name: Copy web bundle into Android assets
+      - name: Sync Capacitor Android
         run: |
-          mkdir -p android/app/src/main/assets/public
-          cp -r dist/* android/app/src/main/assets/public/
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: 8.7
+          npx cap sync android
 
       - name: Build Debug APK
-        working-directory: android
-        run: gradle assembleDebug
+        run: |
+          cd android
+          chmod +x gradlew || true
+          ./gradlew assembleDebug || gradle assembleDebug
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: zamurrada-debug-apk
+          name: zumurrada-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
