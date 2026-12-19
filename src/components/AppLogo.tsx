@@ -6,10 +6,17 @@ interface AppLogoProps {
   alt?: string;
 }
 
-export function AppLogo({ size = 40, className = '', alt = 'أيقونة زمردة' }: AppLogoProps) {
-  const [failed, setFailed] = useState(false);
+const LOGO_CANDIDATES = [
+  './icon-zamurrada.png',
+  './icon-192.png',
+  './apple-touch-icon.png',
+  './favicon.png',
+];
 
-  if (failed) {
+export function AppLogo({ size = 40, className = '', alt = 'أيقونة زمردة' }: AppLogoProps) {
+  const [candidateIndex, setCandidateIndex] = useState(0);
+
+  if (candidateIndex >= LOGO_CANDIDATES.length) {
     return (
       <div
         style={{ width: size, height: size }}
@@ -23,12 +30,12 @@ export function AppLogo({ size = 40, className = '', alt = 'أيقونة زمر�
 
   return (
     <img
-      src="./icon-zamurrada.png"
+      src={LOGO_CANDIDATES[candidateIndex]}
       alt={alt}
       width={size}
       height={size}
       referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
+      onError={() => setCandidateIndex((idx) => idx + 1)}
       className={`object-contain shrink-0 ${className}`}
     />
   );
