@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">زمردة</string>
+    <string name="title_activity_main">زمردة</string>
+    <string name="package_name">com.zamurrada.app</string>
+    <string name="custom_url_scheme">com.zamurrada.app</string>
+    <string name="overlay_channel_name">خدمة زمردة المستمرة</string>
+    <string name="overlay_channel_desc">إشعار التشغيل في الخلفية لعرض الأسئلة فوق الألعاب المختارة</string>
+    <string name="overlay_notification_title">زمردة يعمل في الخلفية</string>
+    <string name="overlay_notification_text">مراقبة التطبيقات المختارة مفعّلة بدون إنترنت</string>
+</resources>
