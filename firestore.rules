@@ -1,0 +1,92 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isSignedIn() { return request.auth != null; }
+    function isVerified() { return isSignedIn() && request.auth.token.email_verified == true; }
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function isValidCodeId(id) {
+      return id is string && id.size() == 12 && id.matches('^ZM-[A-Z0-9]{4}-[A-Z0-9]{4}$');
+    }
+    function isValidDeviceId(id) {
+      return id is string && id.size() >= 4 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'alghaithakram2023@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+    function isValidDurationHours(val) {
+      return val == null || (val is int && val >= 1 && val <= 87600);
+    }
+    function isValidActivationCode(data) {
+      return data.keys().hasAll([
+        'code', 'label', 'durationHours', 'durationLabel', 'createdBy',
+        'createdAt', 'updatedAt', 'activatedAt', 'boundDeviceId', 'revoked'
+      ]) &&
+      data.keys().hasOnly([
+        'code', 'label', 'durationHours', 'durationLabel', 'createdBy',
+        'createdAt', 'updatedAt', 'activatedAt', 'boundDeviceId', 'revoked'
+      ]) &&
+      isValidCodeId(data.code) &&
+      data.label is string && data.label.size() >= 1 && data.label.size() <= 80 &&
+      isValidDurationHours(data.durationHours) &&
+      data.durationLabel is string && data.durationLabel.size() >= 1 && data.durationLabel.size() <= 40 &&
+      isValidId(data.createdBy) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp &&
+      (data.activatedAt == null || data.activatedAt is timestamp) &&
+      (data.boundDeviceId == null || isValidDeviceId(data.boundDeviceId)) &&
+      data.revoked is bool;
+    }
+    function isValidAdminUser(data, adminUid) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'createdAt']) &&
+      data.keys().hasOnly(['uid', 'email', 'role', 'createdAt']) &&
+      isValidId(data.uid) &&
+      data.uid == adminUid &&
+      data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+      data.role == 'admin' &&
+      data.createdAt is timestamp;
+    }
+
+    match /admins/{adminUid} {
+      allow get: if isVerified() && isValidId(adminUid) && (request.auth.uid == adminUid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(adminUid) && isValidAdminUser(incoming(), adminUid) && incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(adminUid) && isValidAdminUser(incoming(), adminUid) &&
+        incoming().uid == existing().uid && incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'role']);
+      allow delete: if isAdmin() && isValidId(adminUid);
+    }
+
+    match /activation_codes/{codeId} {
+      allow get: if isValidCodeId(codeId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidCodeId(codeId) && isValidActivationCode(incoming()) &&
+        incoming().code == codeId && incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time && incoming().updatedAt == request.time &&
+        incoming().activatedAt == null && incoming().boundDeviceId == null && incoming().revoked == false;
+      allow update: if isValidCodeId(codeId) && isValidActivationCode(incoming()) &&
+        incoming().code == existing().code && incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt && incoming().durationHours == existing().durationHours &&
+        incoming().durationLabel == existing().durationLabel && incoming().updatedAt == request.time && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'revoked', 'updatedAt'])) ||
+          (existing().revoked == false && existing().boundDeviceId == null && existing().activatedAt == null &&
+            incoming().revoked == existing().revoked && incoming().boundDeviceId != null &&
+            isValidDeviceId(incoming().boundDeviceId) && incoming().activatedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['boundDeviceId', 'activatedAt', 'updatedAt']))
+        );
+      allow delete: if isAdmin() && isValidCodeId(codeId);
+    }
+  }
+}
