@@ -1,0 +1,13 @@
+{
+  "appId": "com.zamurrada.app",
+  "appName": "زمردة",
+  "webDir": "dist",
+  "bundledWebRuntime": false,
+  "android": {
+    "backgroundColor": "#F7FAF9",
+    "allowMixedContent": false
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "زمردة",
+  "description": "تطبيق تعليمي يعمل بدون إنترنت مع نافذة أسئلة فوق الألعاب المختارة، محرك تصحيح إملائي موضعي ذكي، ونظام تفعيل بأكواد المدير.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
