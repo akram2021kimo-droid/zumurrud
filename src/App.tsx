@@ -24,6 +24,7 @@ import { GameSimulatorView } from './components/GameSimulatorView';
 import { OverlayQuestionModal } from './components/OverlayQuestionModal';
 import { SettingsView } from './components/SettingsView';
 import { SpellingLabView } from './components/SpellingLabView';
+import { testConnection } from './lib/firebase';
 import {
   clearLocalLicense,
   DEFAULT_APPS,
@@ -77,6 +78,10 @@ export default function App() {
   const [overlayQuestion, setOverlayQuestion] = useState<QuestionItem | null>(null);
   const [overlayAppName, setOverlayAppName] = useState('Roblox');
   const [nextQuestionIdx, setNextQuestionIdx] = useState(0);
+
+  useEffect(() => {
+    void testConnection();
+  }, []);
 
   // Keep native Android Foreground Service synced when running inside the APK
   useEffect(() => {
@@ -518,13 +523,15 @@ export default function App() {
       <footer className="hidden md:block border-t border-[#E2ECE8] bg-white">
         <div className="w-full max-w-6xl mx-auto px-6 py-4 flex items-center justify-between text-xs text-[#5B726B]">
           <span>زمردة · تطبيق تعليمي Offline-first</span>
-          <button
-            type="button"
-            onClick={() => setView('admin')}
-            className="hover:text-[#0F2922] underline underline-offset-4"
-          >
-            لوحة المدير لإصدار الأكواد
-          </button>
+          {import.meta.env.VITE_HIDE_ADMIN_UI !== 'true' && (
+            <button
+              type="button"
+              onClick={() => setView('admin')}
+              className="hover:text-[#0F2922] underline underline-offset-4"
+            >
+              لوحة المدير لإصدار الأكواد
+            </button>
+          )}
         </div>
       </footer>
 
