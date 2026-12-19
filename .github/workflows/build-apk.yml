@@ -8,6 +8,8 @@ on:
 jobs:
   build-android-apk:
     runs-on: ubuntu-latest
+    env:
+      ADMIN_PASSCODE: "770720"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -23,9 +25,6 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install dependencies & build web bundle
         run: |
           npm install --legacy-peer-deps
@@ -39,7 +38,7 @@ jobs:
         run: |
           cd android
           chmod +x gradlew || true
-          ./gradlew assembleDebug || gradle assembleDebug
+          ./gradlew assembleDebug --no-daemon || gradle assembleDebug --no-daemon
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
