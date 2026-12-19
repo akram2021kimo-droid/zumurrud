@@ -25,21 +25,13 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Setup Android SDK 34
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK components
-        run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platforms;android-34" "build-tools;34.0.0"
-
-      - name: Install Node dependencies
-        run: npm install --no-audit --no-fund
+      - name: Install dependencies
+        run: npm install --legacy-peer-deps --no-audit --no-fund
 
       - name: Build web bundle (dist/)
         run: npm run build
 
-      - name: Verify Zamurrada Android icons exist
+      - name: Verify Zamurrada Android icons
         run: |
           for density in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
             test -s "android/app/src/main/res/mipmap-${density}/ic_launcher.png"
@@ -48,20 +40,13 @@ jobs:
           test -s "android/app/src/main/res/drawable/ic_launcher_foreground.png"
           test -s "android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml"
           test -s "android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml"
-          echo "All Zamurrada launcher icons verified."
 
-      - name: Sync Capacitor & web bundle into Android assets
+      - name: Sync web bundle and Capacitor config
         run: |
-          set -e
           mkdir -p android/app/src/main/assets/public
           rm -rf android/app/src/main/assets/public/*
           cp -r dist/* android/app/src/main/assets/public/
           cp capacitor.config.json android/app/src/main/assets/capacitor.config.json
-          if node -e "const p=require('./package.json'); process.exit(p.dependencies && p.dependencies['@capacitor/android'] ? 0 : 1)"; then
-            npx --yes @capacitor/cli sync android
-          else
-            echo "Standalone Kotlin Android project synced directly with dist/ and capacitor.config.json."
-          fi
 
       - name: Setup Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
